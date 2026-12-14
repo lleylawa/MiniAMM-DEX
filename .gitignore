@@ -1,20 +1,31 @@
-# Compiler files
-cache/
+# Foundry generated files
 out/
+cache/
+broadcast/
 
-# Commonly ignored directories
-.logs/
-.ignore/
-
-# Ignores development broadcast logs
-!/broadcast
-/broadcast/*/31337/
-/broadcast/**/dry-run/
-
-# Docs
-docs/
-
-# Dotenv file
+# Environment variables
 .env
 .env.*
+*.pem
+*.key
 !.env.example
+
+# Dependencies
+node_modules/
+
+# IDE and system files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local blockchain state
+anvil-state.json
+anvil-state.hex
+
+# Python cache
+__pycache__/
+*.pyc
+
+# System files
+.DS_Store
+Thumbs.db

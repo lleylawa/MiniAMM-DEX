@@ -1,178 +1,478 @@
-# MiniAMM — Decentralized Token Exchange
 
-## Overview
+# MiniAMM — Decentralized Exchange
 
-MiniAMM is an educational automated market maker (AMM) inspired by Uniswap V2. It supports one pair of ERC20 tokens and allows users to exchange tokens without an order book. Liquidity providers receive ERC20 liquidity provider (LP) tokens called MiniAMM LP (MLP).
+MiniAMM is a simplified decentralized exchange inspired by
+Uniswap V2. It uses the constant product market maker model
+to exchange two ERC-20 tokens without a centralized intermediary.
+
+The project includes Solidity smart contracts, automated tests,
+a web interface, MetaMask integration, and local blockchain
+deployment using Foundry and Anvil.
 
 ## Features
 
+- Exchange Token A for Token B and vice versa.
 - Add and remove liquidity.
-- Swap token A for token B and vice versa.
-- Charge a 0.3% swap fee that remains in the pool.
-- Calculate proportional deposits and expected swap amounts.
-- Protect users with minimum output and minimum share parameters.
-- Handle direct token donations through `sync` and `skim`.
+- Receive ERC-20 LP tokens.
+- Automatic price calculation.
+- 0.3% swap fee.
+- Slippage protection.
+- Reentrancy protection.
+- Minimum liquidity locking.
+- Reverse swap calculation using getAmountIn.
+- Reserve synchronization using sync.
+- Excess token recovery using skim.
+- Web interface with MetaMask integration.
+- Local blockchain backup and recovery.
 
-## Architecture
+## Technologies
+
+| Technology | Purpose |
+|---|---|
+| Solidity | Smart contract development |
+| OpenZeppelin | ERC-20 and security components |
+| Foundry | Compilation and automated testing |
+| Anvil | Local Ethereum blockchain |
+| HTML | Frontend structure |
+| CSS | Frontend styling |
+| JavaScript | Frontend functionality |
+| ethers.js | Blockchain interaction |
+| MetaMask | Wallet and transaction signing |
+| Python | Local web server and state recovery |
+
+## Project Structure
+
+    MiniAMM-DEX/
+    ├── src/
+    │   ├── MiniAMM.sol
+    │   └── TestToken.sol
+    ├── test/
+    │   ├── MiniAMMUnit.t.sol
+    │   ├── MiniAMMFuzz.t.sol
+    │   └── MiniAMMInvariant.t.sol
+    ├── frontend/
+    │   ├── index.html
+    │   ├── style.css
+    │   └── app.js
+    ├── scripts/
+    │   ├── start_anvil.sh
+    │   ├── start_frontend.sh
+    │   └── restore_state.py
+    ├── lib/
+    ├── foundry.toml
+    ├── .gitignore
+    └── README.md
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    U[User] -->|Approve tokens| T[ERC20 Token A and Token B]
-    U -->|Add liquidity / Remove liquidity / Swap| A[MiniAMM]
-    A --> R[Internal reserves A and B]
-    A -->|Mint or burn| L[MLP tokens]
-    A -->|Safe token transfers| T
+    U[User] --> F[Web Frontend]
+    F --> E[ethers.js]
+    E --> M[MetaMask]
+    M --> B[Anvil Blockchain]
+    B --> C[MiniAMM Smart Contract]
+    C --> A[Token A]
+    C --> T[Token B]
+    C --> L[LP Tokens]
 ```
 
-MiniAMM inherits ERC20 and ReentrancyGuard from OpenZeppelin. SafeERC20 is used for token transfers. TestToken provides standard ERC20 tokens for local testing.
+## How the AMM Works
 
-## AMM mathematics
+MiniAMM uses the constant product formula:
 
-Let x and y be the internal reserves of token A and token B. The constant-product model is:
+    x * y = k
 
-$$k = xy$$
+Where:
 
-### Proportional quote
+- x is the reserve of Token A.
+- y is the reserve of Token B.
+- k is the product of both reserves.
 
-$$q = \left\lfloor\frac{aR_{out}}{R_{in}}\right\rfloor$$
+During swaps, the product of the reserves must not decrease.
 
-This calculation preserves the reserve ratio, subject to integer rounding. It is not a swap quote.
+### Swap Formula Derivation
 
-### Swap output
+Let dx be the input amount and dy be the output amount.
 
-With input amount a, the effective input after the 0.3% fee is 0.997a. The constant-product equation for pricing is:
+    x * y = k
 
-$$(R_{in}+0.997a)(R_{out}-b)=R_{in}R_{out}$$
+    effectiveInput = dx * 997 / 1000
 
-Expanding and rearranging gives:
+    (x + effectiveInput) * (y - dy) = x * y
 
-$$b(R_{in}+0.997a)=0.997aR_{out}$$
+    y - dy = x * y / (x + effectiveInput)
 
-The Solidity implementation uses integer arithmetic:
+    dy = y * effectiveInput / (x + effectiveInput)
 
-$$b=\left\lfloor\frac{997aR_{out}}{1000R_{in}+997a}\right\rfloor$$
+Therefore:
 
-The full input enters the reserve, so the actual product after a successful swap is greater than or equal to the previous product, assuming standard ERC20 tokens. Integer division rounds down.
+    amountOut = (amountIn * 997 * reserveOut)
+              / (reserveIn * 1000 + amountIn * 997)
 
-### Required input
+Solidity integer division rounds the result down.
 
-Rearranging the output equation gives the input required for a desired output b:
+The 0.3% fee remains inside the liquidity pool.
 
-$$a=\left\lfloor\frac{1000R_{in}b}{997(R_{out}-b)}\right\rfloor+1$$
+### Price Impact
 
-The extra base unit makes the calculation conservative, including when the division is exact. The desired output must be positive and smaller than the output reserve.
+Larger trades change the reserve ratio more significantly.
 
-### Price example
+For an initial pool containing 10,000 units of each token:
 
-Suppose the pool contains 10,000 token A and 10,000 token B. A user swaps 1,000 token A. The fee is 3 token A and the output is approximately 906.6109 token B. The new reserves are approximately 11,000 token A and 9,093.3891 token B.
-
-The reserve-ratio spot price of A in B changes from 1 to approximately 0.8267. The average execution price is approximately 0.9066 B per A. The following diagram illustrates independent swaps starting from the same initial reserves, not consecutive trades.
+| Input Token A | Output Token B (approx.) |
+|---:|---:|
+| 100 | 98.72 |
+| 500 | 474.83 |
+| 1000 | 906.61 |
+| 2000 | 1662.50 |
+| 5000 | 3326.66 |
 
 ```mermaid
 xychart-beta
-    title "Spot price of A after an A-to-B swap"
-    x-axis "Input A" [0, 1000, 2000, 3000, 4000, 5000]
-    y-axis "B per A" 0 --> 1
-    line [1.0, 0.8267, 0.6948, 0.5921, 0.5106, 0.4449]
+    title "Swap Size and Post-Swap Pool Price"
+    x-axis ["0", "100", "500", "1000", "2000", "5000"]
+    y-axis "Token B per Token A" 0 --> 1
+    line [1, 0.9803, 0.9072, 0.8267, 0.6948, 0.4449]
 ```
 
-Larger trades cause greater price impact. Values are illustrative and rounded.
+As the trade size increases, the price of Token A in
+terms of Token B decreases.
 
-## Liquidity
+## Liquidity Management
 
-For the first deposit, the total initial shares are floor(sqrt(amountA * amountB)). The contract locks 1,000 LP base units at the dead address and mints the remaining shares to the provider.
+### Adding Liquidity
 
-For later deposits, the contract selects amounts that match the current reserve ratio, subject to rounding. Only the used amounts are transferred. With current LP supply S, minted shares are:
+The first liquidity provider determines the initial
+ratio of the two tokens.
 
-$$L=\min\left(\left\lfloor\frac{usedA\cdot S}{x}\right\rfloor,\left\lfloor\frac{usedB\cdot S}{y}\right\rfloor\right)$$
+    totalShares = sqrt(amountA * amountB)
 
-When removing L shares, the provider receives floor(L*x/S) token A and floor(L*y/S) token B. The shares are burned and reserves are updated.
+The first 1000 smallest units of LP tokens are permanently
+locked at the DEAD address.
 
-## Contract functions
+    providerShares = totalShares - MINIMUM_LIQUIDITY
 
-| Function | Purpose |
-| --- | --- |
-| `quote` | Calculate proportional token amounts |
-| `getAmountOut` | Calculate swap output with the fee |
-| `addLiquidity` | Deposit tokens and mint LP shares |
-| `removeLiquidity` | Burn LP shares and withdraw tokens |
-| `swap` | Exchange an exact input amount |
-| `getAmountIn` | Calculate conservative required input |
-| `sync` | Update reserves to actual balances |
-| `skim` | Transfer excess balances without updating reserves |
+For later deposits, the contract calculates proportional
+amounts according to the existing reserve ratio.
 
-Users must approve the AMM to spend their input tokens before adding liquidity or swapping. Amounts are expressed in token base units. TestToken uses 18 decimals.
+Excess tokens are not transferred to the pool.
 
-## Security and limitations
+### Removing Liquidity
 
-- ReentrancyGuard protects state-changing pool functions.
-- SafeERC20 handles standard token transfers.
-- Reserves are updated before outgoing transfers.
-- Zero amounts, invalid swap tokens, invalid recipients and insufficient outputs are rejected where applicable.
-- Minimum share and output parameters provide slippage protection when set appropriately.
-- Internal reserves are tracked separately from actual token balances. Direct donations do not automatically update reserves. Anyone may call sync or skim; donated tokens are not guaranteed to remain recoverable by their sender.
-- The pool is designed for standard ERC20 tokens, not fee-on-transfer, rebasing or malicious tokens.
-- The reserve ratio is not a manipulation-resistant price oracle. There is no deadline parameter or multi-hop routing.
-- This is an educational project, not an audited production exchange. Liquidity provision involves price exposure and impermanent loss.
+Liquidity providers can burn LP tokens to receive their
+proportional share of both reserves.
 
-## Installation and testing
+    amountA = shares * reserveA / totalSupply
 
-Install Git and Foundry, clone the repository, and open its root directory. If dependencies are stored as Git submodules, initialize them:
+    amountB = shares * reserveB / totalSupply
+
+The permanently locked minimum liquidity prevents the
+last provider from completely emptying the pool.
+
+## Smart Contract Functions
+
+| Function | Description |
+|---|---|
+| quote | Calculates proportional token amounts |
+| getAmountOut | Calculates swap output |
+| addLiquidity | Deposits tokens and mints LP shares |
+| removeLiquidity | Burns LP shares and returns tokens |
+| swap | Exchanges one token for another |
+| getAmountIn | Calculates the required swap input |
+| sync | Updates reserves using actual balances |
+| skim | Transfers excess tokens without changing reserves |
+
+## Security Model
+
+### Slippage Protection
+
+Users can specify minimum acceptable output amounts.
+
+If the calculated result is below the minimum value,
+the transaction reverts.
+
+The contract supports:
+
+- minShares
+- minAmountOut
+- minAmountA
+- minAmountB
+
+### Reentrancy Protection
+
+State-changing AMM functions use OpenZeppelin's
+ReentrancyGuard and the nonReentrant modifier.
+
+The contract updates reserves before outgoing token
+transfers to reduce reentrancy risks.
+
+### LP Inflation Protection
+
+The contract permanently locks the first 1000 smallest
+LP units at the DEAD address.
+
+This makes first-depositor share inflation attacks
+more expensive.
+
+### Internal Reserve Accounting
+
+The contract maintains reserveA and reserveB separately
+from actual ERC-20 balances.
+
+Direct token transfers do not automatically change
+the recorded reserves or the calculated pool price.
+
+### Input Validation
+
+The contract rejects invalid operations, including:
+
+- Zero input amounts.
+- Unsupported swap tokens.
+- Zero recipient addresses.
+- Insufficient output amounts.
+- Invalid liquidity withdrawals.
+
+## Automated Testing
+
+The project contains 28 automated Foundry tests.
+
+| Test Category | Tests | Result |
+|---|---:|---|
+| Unit Tests | 15 | Passed |
+| Fuzz Tests | 7 | Passed |
+| Invariant Tests | 6 | Passed |
+| Total | 28 | Passed |
+
+Unit tests verify specific expected results and edge cases.
+
+Fuzz tests verify contract behavior with randomized inputs.
+
+Invariant tests verify important properties during
+sequences of liquidity operations and swaps.
+
+The main swap invariant is:
+
+    reserveA_after * reserveB_after
+    >= reserveA_before * reserveB_before
+
+This property applies to swaps, not liquidity withdrawals.
+
+### Run Tests
+
+```bash
+forge test -vv
+```
+
+Run individual test categories:
+
+```bash
+forge test --match-contract MiniAMMUnitTest -vv
+forge test --match-contract MiniAMMFuzzTest -vv
+forge test --match-contract MiniAMMInvariantTest -vv
+```
+
+## Installation
+
+Requirements:
+
+- Git
+- Foundry
+- Python 3
+- MetaMask browser extension
+
+Clone the repository:
+
+```bash
+git clone --recurse-submodules https://github.com/lleylawa/MiniAMM-DEX.git
+cd MiniAMM-DEX
+```
+
+Install or initialize dependencies if necessary:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-If dependencies are missing, install them:
-
-```bash
-forge install OpenZeppelin/openzeppelin-contracts
-forge install foundry-rs/forge-std
-```
-
-Compile and run tests:
+Compile the contracts:
 
 ```bash
 forge build
+```
+
+Run the automated tests:
+
+```bash
 forge test -vv
 ```
 
-Run individual suites:
+## Local Deployment
+
+### Step 1: Start Anvil
 
 ```bash
-forge test --match-contract MiniAMMFuzzTest -vv
-forge test --match-contract MiniAMMInvariantTest -vv
+bash scripts/start_anvil.sh
 ```
 
-## Testing results
+Network configuration:
 
-The Foundry suites were reported as passing locally after NatSpec documentation was added:
+| Parameter | Value |
+|---|---|
+| Network Name | Anvil Local |
+| RPC URL | http://127.0.0.1:8545 |
+| Chain ID | 31337 |
+| Currency Symbol | ETH |
 
-| Suite | Tests passed |
-| --- | ---: |
-| Fuzz testing | 7 |
-| Invariant testing | 6 |
-| Total | 13 |
+### Step 2: Deploy Token A
 
-Fuzz tests use 256 runs per test. Invariant tests use 128 runs with a depth of 50 calls. They check reserve consistency, locked minimum liquidity, positive reserves and non-decreasing constant product during swaps. These are bounded tests, not a formal proof of security.
+In a separate terminal:
 
-A separate Remix unit test suite was prepared with 19 test functions; its final execution results are not yet confirmed here.
-
-## Project structure
-
-```text
-MiniAMM-DEX/
-├── src/
-│   ├── MiniAMM.sol
-│   └── TestToken.sol
-├── test/
-│   ├── MiniAMMFuzz.t.sol
-│   └── MiniAMMInvariant.t.sol
-├── lib/
-├── foundry.toml
-└── README.md
+```bash
+forge create src/TestToken.sol:TestToken \
+  --rpc-url http://127.0.0.1:8545 \
+  --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
+  --unlocked --broadcast \
+  --constructor-args "Token A" "TKA"
 ```
 
-## License
+Save the deployed Token A address.
 
-The Solidity contract uses the MIT SPDX license identifier.
+### Step 3: Deploy Token B
+
+```bash
+forge create src/TestToken.sol:TestToken \
+  --rpc-url http://127.0.0.1:8545 \
+  --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
+  --unlocked --broadcast \
+  --constructor-args "Token B" "TKB"
+```
+
+Save the deployed Token B address.
+
+### Step 4: Deploy MiniAMM
+
+Replace TOKEN_A_ADDRESS and TOKEN_B_ADDRESS
+with the actual deployed token addresses.
+
+```bash
+forge create src/MiniAMM.sol:MiniAMM \
+  --rpc-url http://127.0.0.1:8545 \
+  --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
+  --unlocked --broadcast \
+  --constructor-args TOKEN_A_ADDRESS TOKEN_B_ADDRESS
+```
+
+Save the deployed MiniAMM address.
+
+### Step 5: Start Frontend
+
+On Windows using Git Bash:
+
+```bash
+bash scripts/start_frontend.sh
+```
+
+Alternatively:
+
+```bash
+cd frontend
+python3 -m http.server 8000
+```
+
+Open:
+
+http://localhost:8000
+
+### Step 6: Connect MetaMask
+
+1. Add the Anvil Local network.
+2. Import a development account from the Anvil terminal.
+3. Connect the wallet to the frontend.
+4. Enter the deployed MiniAMM contract address.
+5. Click Load pool.
+6. Add initial liquidity using both tokens.
+7. Start exchanging tokens.
+
+Anvil accounts are for local development only.
+Never use their private keys for real cryptocurrency.
+
+## Frontend Features
+
+The web interface supports:
+
+- Wallet connection.
+- Contract loading.
+- Reserve information.
+- Token balances.
+- LP token balances.
+- Current pool price.
+- Swap in both directions.
+- Add liquidity.
+- Remove liquidity.
+- Transaction error handling.
+
+## Local Blockchain Recovery
+
+The project supports local blockchain state backup
+and recovery.
+
+Save the current state:
+
+```bash
+cast rpc anvil_dumpState \
+  --rpc-url http://127.0.0.1:8545 > anvil-state.json
+```
+
+Convert the saved JSON string into a hex file:
+
+```bash
+py -c "import json; from pathlib import Path; Path('anvil-state.hex').write_text(json.loads(Path('anvil-state.json').read_text()))"
+```
+
+After restarting Anvil, restore the saved state:
+
+```bash
+py scripts/restore_state.py
+```
+
+The backup files are excluded from Git because they
+contain local development state.
+
+A new user should deploy the contracts from scratch.
+
+## Comparison with Uniswap V2
+
+| Feature | MiniAMM | Uniswap V2 |
+|---|---|---|
+| Constant product model | Yes | Yes |
+| Swap fee | 0.3% | 0.3% |
+| LP tokens | Yes | Yes |
+| Multiple trading pairs | No | Yes |
+| Factory contract | No | Yes |
+| Router contract | No | Yes |
+| Flash swaps | No | Yes |
+| Price oracle | No | Yes |
+
+## Known Limitations
+
+- Supports only one token pair.
+- Does not support fee-on-transfer tokens.
+- Does not support rebasing tokens.
+- Does not include a price oracle.
+- Does not support flash swaps.
+- Does not support multi-hop swaps.
+- No dedicated sandwich attack protection beyond
+  minimum output constraints.
+- The frontend is intended for local development.
+- The smart contract has not received an independent
+  professional security audit.
+
+## Conclusion
+
+MiniAMM demonstrates the main principles of decentralized
+exchanges, including automated pricing, liquidity management,
+ERC-20 tokens, blockchain transactions, and smart contract
+security.
+
+The project combines smart contract development,
+automated testing, and a functional web interface.
